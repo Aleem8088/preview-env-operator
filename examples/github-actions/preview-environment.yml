@@ -1,0 +1,129 @@
+# Example only: this file lives in examples/ and does not run in this repo.
+# Copy it to .github/workflows/ in an application repository.
+#
+# On every push to a pull request it builds the app image, pushes it to GHCR
+# and creates or updates a PreviewEnvironment. When the PR is closed it
+# deletes the PreviewEnvironment; the operator removes the namespace. The TTL
+# is the safety net if the delete job never runs.
+#
+# Requirements:
+#   - secret PREVIEW_KUBECONFIG: a base64 kubeconfig for an identity bound to
+#     the preview-env-requester ClusterRole (config/rbac). Nothing more.
+#   - variable PREVIEW_TEAM: the group that should get access to previews.
+#
+# Fork PRs do not get secrets, so they get no preview. That is deliberate:
+# never switch this to pull_request_target to work around it, because that
+# would run untrusted PR code with your cluster credentials.
+name: preview-environment
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, closed]
+
+permissions: {}
+
+concurrency:
+  group: preview-${{ github.event.pull_request.number }}
+  cancel-in-progress: false
+
+env:
+  # Untrusted values (branch names, titles) are only ever passed through env
+  # and serialised with jq, never interpolated into a script or YAML.
+  PR_NUMBER: ${{ github.event.pull_request.number }}
+  HEAD_REF: ${{ github.head_ref }}
+  HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+  REPO: ${{ github.repository }}
+  REQUESTED_BY: ${{ github.actor }}
+
+jobs:
+  deploy:
+    if: github.event.action != 'closed' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: image reference
+        id: image
+        run: |
+          repo_lc=$(tr '[:upper:]' '[:lower:]' <<<"$REPO")
+          echo "ref=ghcr.io/${repo_lc}:pr-${PR_NUMBER}-${HEAD_SHA:0:12}" >> "$GITHUB_OUTPUT"
+
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          push: true
+          tags: ${{ steps.image.outputs.ref }}
+
+      - name: kubeconfig
+        env:
+          PREVIEW_KUBECONFIG: ${{ secrets.PREVIEW_KUBECONFIG }}
+        run: |
+          install -m 600 /dev/null "$RUNNER_TEMP/kubeconfig"
+          base64 -d <<<"$PREVIEW_KUBECONFIG" > "$RUNNER_TEMP/kubeconfig"
+          echo "KUBECONFIG=$RUNNER_TEMP/kubeconfig" >> "$GITHUB_ENV"
+
+      - name: create or update the PreviewEnvironment
+        id: preview
+        env:
+          IMAGE: ${{ steps.image.outputs.ref }}
+          TEAM: ${{ vars.PREVIEW_TEAM }}
+        run: |
+          # <repo>-pr-<n>, lowercased, DNS-safe and short enough for the CRD.
+          slug=$(tr '[:upper:]' '[:lower:]' <<<"${REPO#*/}" | tr -c 'a-z0-9-\n' '-' | cut -c1-40 | sed 's/-*$//')
+          name="${slug}-pr-${PR_NUMBER}"
+          echo "name=$name" >> "$GITHUB_OUTPUT"
+
+          jq -n \
+            --arg name "$name" --arg team "$TEAM" --arg by "$REQUESTED_BY" \
+            --arg repo "$REPO" --arg ref "$HEAD_REF" --arg sha "$HEAD_SHA" \
+            --argjson pr "$PR_NUMBER" --arg image "$IMAGE" '{
+              apiVersion: "preview.aleem8088.github.io/v1alpha1",
+              kind: "PreviewEnvironment",
+              metadata: {name: $name},
+              spec: {
+                team: $team, requestedBy: $by,
+                git: {repository: $repo, ref: $ref, sha: $sha, pullRequest: $pr},
+                image: $image, port: 8080, readinessPath: "/",
+                ttl: "72h", tier: "small"
+              }
+            }' | kubectl apply --server-side --field-manager=github-actions -f -
+
+          kubectl wait "previewenvironment/$name" --for=condition=Ready --timeout=300s
+          echo "url=$(kubectl get previewenvironment "$name" -o jsonpath='{.status.url}')" >> "$GITHUB_OUTPUT"
+
+      - name: comment the URL on the PR
+        env:
+          GH_TOKEN: ${{ github.token }}
+          URL: ${{ steps.preview.outputs.url }}
+        run: |
+          gh pr comment "$PR_NUMBER" --repo "$REPO" --edit-last --create-if-none \
+            --body "Preview for ${HEAD_SHA:0:7}: $URL"
+
+  teardown:
+    if: github.event.action == 'closed' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions: {}
+    steps:
+      - name: delete the PreviewEnvironment
+        env:
+          PREVIEW_KUBECONFIG: ${{ secrets.PREVIEW_KUBECONFIG }}
+        run: |
+          install -m 600 /dev/null "$RUNNER_TEMP/kubeconfig"
+          base64 -d <<<"$PREVIEW_KUBECONFIG" > "$RUNNER_TEMP/kubeconfig"
+          export KUBECONFIG="$RUNNER_TEMP/kubeconfig"
+          slug=$(tr '[:upper:]' '[:lower:]' <<<"${REPO#*/}" | tr -c 'a-z0-9-\n' '-' | cut -c1-40 | sed 's/-*$//')
+          kubectl delete previewenvironment "${slug}-pr-${PR_NUMBER}" --ignore-not-found --wait=true --timeout=180s
