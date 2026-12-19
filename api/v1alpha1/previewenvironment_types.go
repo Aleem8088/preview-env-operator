@@ -9,6 +9,7 @@ import (
 // +kubebuilder:validation:Enum=small;medium;large
 type Tier string
 
+// The supported tiers. See internal/resources/tiers.go for their sizing.
 const (
 	TierSmall  Tier = "small"
 	TierMedium Tier = "medium"
@@ -20,6 +21,7 @@ const (
 // +kubebuilder:validation:Enum=Pending;Provisioning;Ready;Failed;Terminating
 type Phase string
 
+// The phases a PreviewEnvironment moves through.
 const (
 	PhasePending      Phase = "Pending"
 	PhaseProvisioning Phase = "Provisioning"
@@ -196,8 +198,4 @@ type PreviewEnvironmentList struct {
 	metav1.TypeMeta `json:",inline"`
 	metav1.ListMeta `json:"metadata,omitempty"`
 	Items           []PreviewEnvironment `json:"items"`
-}
-
-func init() {
-	SchemeBuilder.Register(&PreviewEnvironment{}, &PreviewEnvironmentList{})
 }

@@ -293,17 +293,22 @@ func DeploymentReady(dep *appsv1.Deployment) (bool, string) {
 // expire deletes a PreviewEnvironment whose TTL has elapsed. The finalizer
 // then removes the namespace.
 func (r *PreviewEnvironmentReconciler) expire(ctx context.Context, pe *previewv1alpha1.PreviewEnvironment, expiresAt time.Time) (ctrl.Result, error) {
-	r.Recorder.Eventf(pe, nil, corev1.EventTypeNormal, previewv1alpha1.ReasonExpired, actionCleanup,
-		"TTL %s elapsed at %s, deleting", resources.TTL(pe), expiresAt.UTC().Format(time.RFC3339))
-	uid := pe.UID
-	if err := r.Delete(ctx, pe, client.Preconditions{UID: &uid}); err != nil {
-		if apierrors.IsNotFound(err) {
+	// The resourceVersion precondition makes the delete count exactly once:
+	// a second reconcile working from a stale cache copy (one that does not
+	// show the deletionTimestamp yet) gets a Conflict instead of a repeated,
+	// successful delete of an object that is already terminating.
+	uid, rv := pe.UID, pe.ResourceVersion
+	if err := r.Delete(ctx, pe, client.Preconditions{UID: &uid, ResourceVersion: &rv}); err != nil {
+		if apierrors.IsNotFound(err) || apierrors.IsConflict(err) {
+			// Gone or changed underneath us; the watch event brings us back.
 			return ctrl.Result{}, nil
 		}
 		r.Metrics.Error("expire")
 		return ctrl.Result{}, fmt.Errorf("deleting expired PreviewEnvironment: %w", err)
 	}
 	r.Metrics.Expirations.Inc()
+	r.Recorder.Eventf(pe, nil, corev1.EventTypeNormal, previewv1alpha1.ReasonExpired, actionCleanup,
+		"TTL %s elapsed at %s, deleting", resources.TTL(pe), expiresAt.UTC().Format(time.RFC3339))
 	logf.FromContext(ctx).Info("expired", "expiresAt", expiresAt)
 	return ctrl.Result{}, nil
 }
@@ -325,7 +330,8 @@ func (r *PreviewEnvironmentReconciler) finalize(ctx context.Context, pe *preview
 	if err == nil && metav1.IsControlledBy(ns, pe) {
 		if ns.DeletionTimestamp == nil {
 			uid := ns.UID
-			if err := r.Delete(ctx, ns, client.Preconditions{UID: &uid}, client.PropagationPolicy(metav1.DeletePropagationBackground)); client.IgnoreNotFound(err) != nil {
+			err := r.Delete(ctx, ns, client.Preconditions{UID: &uid}, client.PropagationPolicy(metav1.DeletePropagationBackground))
+			if err != nil && !apierrors.IsNotFound(err) {
 				r.Metrics.Error("finalize")
 				return ctrl.Result{}, fmt.Errorf("deleting namespace %s: %w", name, err)
 			}

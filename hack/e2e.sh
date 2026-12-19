@@ -121,8 +121,8 @@ echo "    ok: namespace gone before the PreviewEnvironment was released"
 step "TTL expiry deletes the PreviewEnvironment and garbage-collects the namespace"
 kubectl wait previewenvironment/e2e-pr-1 --for=delete --timeout=180s
 kubectl wait namespace/"$NS" --for=delete --timeout=120s
-kubectl get events -A --field-selector reason=Expired -o jsonpath='{.items[*].regarding.name}{.items[*].involvedObject.name}' \
-  | grep -q e2e-pr-1 || fail "no Expired event for e2e-pr-1"
+expired=$(kubectl get events -A --field-selector reason=Expired -o jsonpath='{.items[*].involvedObject.name}')
+grep -q e2e-pr-1 <<<"$expired" || fail "no Expired event for e2e-pr-1 (got: $expired)"
 echo "    ok: expired and cleaned up"
 
 step "metrics endpoint requires a token and exposes operator metrics"

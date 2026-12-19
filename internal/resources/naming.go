@@ -18,9 +18,10 @@ const (
 	// FieldOwner is the server-side apply field manager for every object.
 	FieldOwner = "preview-env-operator"
 
-	// ManagedByLabel/ManagedByValue mark every object the operator creates.
-	// The manager's informer cache is filtered on this label.
+	// ManagedByLabel marks every object the operator creates. The manager's
+	// informer cache is filtered on it.
 	ManagedByLabel = "app.kubernetes.io/managed-by"
+	// ManagedByValue is the value of ManagedByLabel.
 	ManagedByValue = "preview-env-operator"
 
 	// NameLabel carries the owning PreviewEnvironment name.
@@ -30,13 +31,17 @@ const (
 	// ComponentLabel selects the application pods.
 	ComponentLabel = "app.kubernetes.io/component"
 
-	// Annotations with provenance. Team names may contain characters that
-	// are not valid in label values, so they live in annotations.
-	TeamAnnotation       = "preview.aleem8088.github.io/team"
+	// TeamAnnotation records spec.team. Team names may contain characters
+	// that are not valid in label values, so provenance lives in annotations.
+	TeamAnnotation = "preview.aleem8088.github.io/team"
+	// RepositoryAnnotation records spec.git.repository.
 	RepositoryAnnotation = "preview.aleem8088.github.io/repository"
-	RefAnnotation        = "preview.aleem8088.github.io/ref"
-	SHAAnnotation        = "preview.aleem8088.github.io/sha"
-	RequestedByAnno      = "preview.aleem8088.github.io/requested-by"
+	// RefAnnotation records spec.git.ref.
+	RefAnnotation = "preview.aleem8088.github.io/ref"
+	// SHAAnnotation records spec.git.sha.
+	SHAAnnotation = "preview.aleem8088.github.io/sha"
+	// RequestedByAnno records spec.requestedBy.
+	RequestedByAnno = "preview.aleem8088.github.io/requested-by"
 
 	// AppName is the name of the Deployment, Service and Ingress.
 	AppName = "app"

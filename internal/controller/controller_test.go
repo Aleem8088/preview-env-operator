@@ -128,7 +128,7 @@ func deleteAndWait(t *testing.T, name string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := k8sClient.Delete(context.Background(), pe); client.IgnoreNotFound(err) != nil {
+	if err := k8sClient.Delete(context.Background(), pe); err != nil && !apierrors.IsNotFound(err) {
 		t.Fatal(err)
 	}
 	if _, err := clientset.CoreV1().Namespaces().Get(context.Background(), "preview-"+name, metav1.GetOptions{}); err == nil {
@@ -136,7 +136,7 @@ func deleteAndWait(t *testing.T, name string) {
 	}
 	eventually(t, "PreviewEnvironment "+name+" gone", func() error {
 		if _, err := getPE(name); !apierrors.IsNotFound(err) {
-			return fmt.Errorf("still present (err=%v)", err)
+			return fmt.Errorf("still present (err=%w)", err)
 		}
 		return nil
 	})
@@ -151,8 +151,8 @@ func hasEvent(name, reason string) error {
 	if err := k8sClient.List(context.Background(), &list); err != nil {
 		return err
 	}
-	for _, e := range list.Items {
-		if e.Regarding.Name == name && e.Reason == reason {
+	for i := range list.Items {
+		if e := &list.Items[i]; e.Regarding.Name == name && e.Reason == reason {
 			return nil
 		}
 	}
@@ -426,7 +426,7 @@ func TestForeignNamespaceIsNotAdopted(t *testing.T) {
 	}
 	eventually(t, "PreviewEnvironment gone", func() error {
 		if _, err := getPE(name); !apierrors.IsNotFound(err) {
-			return fmt.Errorf("still present (err=%v)", err)
+			return fmt.Errorf("still present (err=%w)", err)
 		}
 		return nil
 	})
@@ -494,7 +494,7 @@ func TestTTLExpiryDeletesEverything(t *testing.T) {
 	finalizeNamespace(t, "preview-"+name)
 	eventually(t, "PreviewEnvironment released", func() error {
 		if _, err := getPE(name); !apierrors.IsNotFound(err) {
-			return fmt.Errorf("still present (err=%v)", err)
+			return fmt.Errorf("still present (err=%w)", err)
 		}
 		return nil
 	})
