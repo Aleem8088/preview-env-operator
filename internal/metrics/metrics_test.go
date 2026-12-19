@@ -37,9 +37,21 @@ func TestEnvironmentsCollector(t *testing.T) {
 	want := `
 # HELP preview_env_environments PreviewEnvironments that currently exist, by phase and tier.
 # TYPE preview_env_environments gauge
+preview_env_environments{phase="Failed",tier="large"} 0
+preview_env_environments{phase="Failed",tier="medium"} 0
+preview_env_environments{phase="Failed",tier="small"} 0
+preview_env_environments{phase="Pending",tier="large"} 0
+preview_env_environments{phase="Pending",tier="medium"} 0
 preview_env_environments{phase="Pending",tier="small"} 1
 preview_env_environments{phase="Provisioning",tier="large"} 1
+preview_env_environments{phase="Provisioning",tier="medium"} 0
+preview_env_environments{phase="Provisioning",tier="small"} 0
+preview_env_environments{phase="Ready",tier="large"} 0
+preview_env_environments{phase="Ready",tier="medium"} 0
 preview_env_environments{phase="Ready",tier="small"} 2
+preview_env_environments{phase="Terminating",tier="large"} 0
+preview_env_environments{phase="Terminating",tier="medium"} 0
+preview_env_environments{phase="Terminating",tier="small"} 0
 `
 	if err := testutil.CollectAndCompare(collector, strings.NewReader(want)); err != nil {
 		t.Fatal(err)

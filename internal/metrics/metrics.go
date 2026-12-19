@@ -13,6 +13,16 @@ import (
 	previewv1alpha1 "github.com/Aleem8088/preview-env-operator/api/v1alpha1"
 )
 
+// Phases and Tiers are the label values preview_env_environments always
+// reports, mirroring the enums in the CRD.
+var (
+	Phases = []previewv1alpha1.Phase{
+		previewv1alpha1.PhasePending, previewv1alpha1.PhaseProvisioning, previewv1alpha1.PhaseReady,
+		previewv1alpha1.PhaseFailed, previewv1alpha1.PhaseTerminating,
+	}
+	Tiers = []previewv1alpha1.Tier{previewv1alpha1.TierSmall, previewv1alpha1.TierMedium, previewv1alpha1.TierLarge}
+)
+
 // Recorder groups the metrics the reconciler writes to.
 type Recorder struct {
 	ReconcileErrors *prometheus.CounterVec
@@ -90,7 +100,14 @@ func (c *EnvironmentsCollector) Collect(ch chan<- prometheus.Metric) {
 	}
 
 	type key struct{ phase, tier string }
+	// Report every known phase/tier pair, zero included, so that "no
+	// previews" is a 0 rather than a missing series in alerts and graphs.
 	counts := map[key]int{}
+	for _, p := range Phases {
+		for _, t := range Tiers {
+			counts[key{string(p), string(t)}] = 0
+		}
+	}
 	for i := range list.Items {
 		pe := &list.Items[i]
 		phase := string(pe.Status.Phase)

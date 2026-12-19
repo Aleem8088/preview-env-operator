@@ -299,9 +299,14 @@ func (r *PreviewEnvironmentReconciler) expire(ctx context.Context, pe *previewv1
 	// successful delete of an object that is already terminating.
 	uid, rv := pe.UID, pe.ResourceVersion
 	if err := r.Delete(ctx, pe, client.Preconditions{UID: &uid, ResourceVersion: &rv}); err != nil {
-		if apierrors.IsNotFound(err) || apierrors.IsConflict(err) {
-			// Gone or changed underneath us; the watch event brings us back.
+		if apierrors.IsNotFound(err) {
 			return ctrl.Result{}, nil
+		}
+		if apierrors.IsConflict(err) {
+			// Our copy was stale. The newer version may differ only in
+			// status, which the predicates filter out, so do not wait for
+			// a watch event: look again shortly with a fresh copy.
+			return ctrl.Result{RequeueAfter: time.Second}, nil
 		}
 		r.Metrics.Error("expire")
 		return ctrl.Result{}, fmt.Errorf("deleting expired PreviewEnvironment: %w", err)

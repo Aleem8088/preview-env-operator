@@ -391,7 +391,7 @@ func TestForeignNamespaceIsNotAdopted(t *testing.T) {
 	name := "conflict"
 
 	foreign := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "preview-" + name}}
-	if err := k8sClient.Create(ctx, foreign); err != nil {
+	if err := k8sClient.Create(ctx, foreign); err != nil && !apierrors.IsAlreadyExists(err) {
 		t.Fatal(err)
 	}
 	if err := k8sClient.Create(ctx, newPE(name)); err != nil {

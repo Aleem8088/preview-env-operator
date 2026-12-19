@@ -141,7 +141,8 @@ code=$(curl -sk -o /dev/null -w '%{http_code}' https://127.0.0.1:18443/metrics)
 token=$(kubectl -n "$OPERATOR_NS" create token e2e-metrics --duration=10m)
 curl -sk -H "Authorization: Bearer $token" https://127.0.0.1:18443/metrics >"$ARTIFACTS/metrics.txt"
 grep -E '^preview_env_expirations_total [1-9]' "$ARTIFACTS/metrics.txt" || fail "expirations metric not incremented"
-grep -q '^# TYPE preview_env_environments gauge' "$ARTIFACTS/metrics.txt" || fail "environments gauge missing"
+grep -q '^preview_env_environments{phase="Ready",tier="small"} 0$' "$ARTIFACTS/metrics.txt" \
+  || fail "environments gauge should report 0 ready small previews after cleanup"
 grep -q '^# TYPE preview_env_time_to_ready_seconds histogram' "$ARTIFACTS/metrics.txt" || fail "time-to-ready histogram missing"
 grep -E '^preview_env_time_to_ready_seconds_count [1-9]' "$ARTIFACTS/metrics.txt" || fail "time-to-ready not observed"
 
