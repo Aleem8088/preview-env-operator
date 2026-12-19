@@ -1,0 +1,23 @@
+# Binaries and downloaded tools (controller-gen, golangci-lint, setup-envtest, envtest assets)
+/bin/
+/.tools/
+*.exe
+/manager
+
+# Test output
+cover.out
+*.coverprofile
+/e2e-artifacts/
+
+# Editors and OS
+.idea/
+.vscode/
+*.swp
+.DS_Store
+Thumbs.db
+
+# Local environments and secrets
+.venv/
+.env
+*.kubeconfig
+kubeconfig
