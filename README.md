@@ -212,7 +212,7 @@ cared about:
 
 | Metric | Type | Notes |
 |---|---|---|
-| `preview_env_environments{phase,tier}` | gauge | computed from the cache at scrape time, so it cannot drift |
+| `preview_env_environments{phase,tier}` | gauge | computed from the cache at scrape time, so it cannot drift; every phase/tier pair is reported, zeros included |
 | `preview_env_reconcile_errors_total{step}` | counter | step is `namespace`, `apply`, `status`, `expire`, `finalize`, ... |
 | `preview_env_expirations_total` | counter | previews deleted because their TTL ran out |
 | `preview_env_time_to_ready_seconds` | histogram | creation to first `Ready` |
