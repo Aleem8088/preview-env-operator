@@ -1,0 +1,12 @@
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: preview-env-viewer
+  labels:
+    app.kubernetes.io/name: preview-env-operator
+    # Anyone with the built-in "view" role can list previews.
+    rbac.authorization.k8s.io/aggregate-to-view: "true"
+rules:
+  - apiGroups: ["preview.aleem8088.github.io"]
+    resources: ["previewenvironments", "previewenvironments/status"]
+    verbs: ["get", "list", "watch"]

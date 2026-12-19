@@ -1,0 +1,10 @@
+# Installs everything: CRD, RBAC, the scope-limiting admission policy and
+# the manager. `kubectl apply -k config/default`.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: preview-env-system
+resources:
+  - ../crd
+  - ../rbac
+  - ../policy
+  - ../manager

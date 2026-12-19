@@ -1,0 +1,16 @@
+# Leader election only needs Leases in the operator's own namespace.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: preview-env-leader-election
+  namespace: system
+  labels:
+    app.kubernetes.io/name: preview-env-operator
+rules:
+  - apiGroups: ["coordination.k8s.io"]
+    resources: ["leases"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+  # Leader election transitions are recorded as events in this namespace.
+  - apiGroups: ["", "events.k8s.io"]
+    resources: ["events"]
+    verbs: ["create", "patch"]

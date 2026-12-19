@@ -1,0 +1,21 @@
+# Sample data: the repository, team and person below are made up.
+apiVersion: preview.aleem8088.github.io/v1alpha1
+kind: PreviewEnvironment
+metadata:
+  name: checkout-pr-42
+spec:
+  team: payments
+  requestedBy: octocat
+  git:
+    repository: acme/checkout
+    ref: feature/faster-cart
+    sha: 3f2c1e9
+    pullRequest: 42
+  image: nginxinc/nginx-unprivileged:1.29-alpine
+  port: 8080
+  readinessPath: /
+  ttl: 4h
+  tier: small
+  env:
+    - name: GREETING
+      value: hello from PR 42

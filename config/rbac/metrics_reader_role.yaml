@@ -1,0 +1,9 @@
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: preview-env-metrics-reader
+  labels:
+    app.kubernetes.io/name: preview-env-operator
+rules:
+  - nonResourceURLs: ["/metrics"]
+    verbs: ["get"]

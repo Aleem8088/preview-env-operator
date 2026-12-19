@@ -1,0 +1,68 @@
+# Defence in depth for the operator's ClusterRole.
+#
+# The operator has to create Deployments, RoleBindings and so on in namespaces
+# that do not exist yet, so RBAC alone has to grant it those verbs cluster
+# wide. This ValidatingAdmissionPolicy narrows that back down: requests made
+# by the operator's service account are only admitted inside preview-*
+# namespaces (excluding its own), and the only role it may bind is the team
+# role. A bug or a compromised operator pod cannot touch anything else.
+#
+# The service account name and namespace are hard-coded because CEL cannot
+# read them from elsewhere; change them together with config/default.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: preview-env-operator-scope
+  labels:
+    app.kubernetes.io/name: preview-env-operator
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE", "DELETE"]
+        resources: ["namespaces", "services", "resourcequotas", "limitranges"]
+      - apiGroups: ["apps"]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE", "DELETE"]
+        resources: ["deployments"]
+      - apiGroups: ["networking.k8s.io"]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE", "DELETE"]
+        resources: ["ingresses", "networkpolicies"]
+      - apiGroups: ["rbac.authorization.k8s.io"]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE", "DELETE"]
+        resources: ["rolebindings"]
+  matchConditions:
+    - name: is-preview-env-operator
+      expression: >-
+        request.userInfo.username == "system:serviceaccount:preview-env-system:preview-env-controller-manager"
+  variables:
+    - name: targetNamespace
+      expression: >-
+        request.kind.kind == "Namespace" ? request.name : request.namespace
+  validations:
+    - expression: >-
+        variables.targetNamespace.startsWith("preview-") &&
+        variables.targetNamespace != "preview-env-system"
+      messageExpression: >-
+        "preview-env-operator may only write inside preview-* namespaces, not " +
+        (variables.targetNamespace == "" ? "<cluster scope>" : variables.targetNamespace)
+      reason: Forbidden
+    - expression: >-
+        request.kind.kind != "RoleBinding" || request.operation == "DELETE" ||
+        (object.roleRef.kind == "ClusterRole" && object.roleRef.name == "preview-env-team")
+      message: preview-env-operator may only bind the preview-env-team ClusterRole
+      reason: Forbidden
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: preview-env-operator-scope
+  labels:
+    app.kubernetes.io/name: preview-env-operator
+spec:
+  policyName: preview-env-operator-scope
+  validationActions: ["Deny"]
