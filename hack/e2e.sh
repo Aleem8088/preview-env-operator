@@ -15,7 +15,10 @@ mkdir -p "$ARTIFACTS"
 
 PIDS=()
 cleanup() {
-  for pid in "${PIDS[@]:-}"; do [[ -n "$pid" ]] && kill "$pid" 2>/dev/null || true; done
+  local pid
+  for pid in "${PIDS[@]:-}"; do
+    if [[ -n "$pid" ]]; then kill "$pid" 2>/dev/null || true; fi
+  done
 }
 dump() {
   echo "::group::diagnostics"
