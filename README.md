@@ -6,6 +6,11 @@ A Kubernetes operator that gives every pull request its own short-lived
 preview environment, and cleans it up on its own when the PR is closed or the
 TTL runs out.
 
+![How preview-env-operator works: animated data flow](docs/img/how-it-works.svg)
+
+Read the full write-up in [docs/blog.md](docs/blog.md). For sharing, there is
+an animated GIF at [docs/img/how-it-works.gif](docs/img/how-it-works.gif).
+
 I built this from scratch in Go with controller-runtime. Everything in the
 examples and tests (teams, repositories, images other than nginx) is sample
 data.

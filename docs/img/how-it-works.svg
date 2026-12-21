@@ -1,0 +1,268 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 860" width="1200" height="860" font-family="-apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif">
+<title>How preview-env-operator works: animated data flow</title>
+<desc>A pull request gets its own short-lived Kubernetes namespace. 1 Push: a developer pushes to a pull request and GitHub Actions builds and pushes the image. 2 Apply CR: the workflow server-side applies a PreviewEnvironment; CEL rules in the CRD admit it (an invalid spec such as a 200h TTL or an unpinned image is rejected and nothing is created). 3 Watch: the operator, running two replicas with leader election, receives the watch event. 4 Fence ns: it creates the preview namespace and server-side applies the guard rails first: ResourceQuota, LimitRange, default-deny NetworkPolicies and a team RoleBinding. 5 Deploy: it applies the Deployment, Service and Ingress last. 6 Ready + URL: when the rollout completes it patches status to Ready with the URL. 7 Wait Ready: kubectl wait in the workflow returns. 8 Comment URL: the workflow comments the URL on the PR. 9 TTL fires: the reconcile requeued with RequeueAfter equal to the time left wakes up at expiry and deletes the PreviewEnvironment. 10 Clean up: the finalizer deletes the namespace and releases the object. Packets travel each step in order on a 16 second loop.</desc>
+<defs><style>.bg{fill:#fff}.title{font-size:34px;font-weight:800;fill:#111827}.accent{fill:#dc2626}.subtitle{font-size:15px;fill:#4b5563}.card{fill:#fff;stroke-width:2}.ct{font-size:14px;font-weight:700;fill:#fff;text-anchor:middle}.card-text{font-size:11.5px;fill:#374151}.mono{font-family:Consolas,Menlo,monospace;font-size:11.5px;fill:#111827}.lbl{font-size:11.5px;fill:#111827;font-weight:700}.zl{font-size:12px;font-weight:700;letter-spacing:.04em}.zs{font-size:11px;fill:#6b7280}.chip{font-size:11px;font-weight:700}.req{fill:none;stroke:#dc2626;stroke-width:2.2;stroke-dasharray:7 5;animation:dash 1s linear infinite}.res{fill:none;stroke:#2563eb;stroke-width:2.2;stroke-dasharray:7 5;animation:dash 1s linear infinite}.int{fill:none;stroke:#374151;stroke-width:1.8;stroke-dasharray:4 4;animation:dash 1.4s linear infinite}.ttl{fill:none;stroke:#9333ea;stroke-width:2.2;stroke-dasharray:7 5;animation:dash 1s linear infinite}.rej{fill:none;stroke:#ea580c;stroke-width:2.2;stroke-dasharray:3 5;animation:dash 1.2s linear infinite}.solid{fill:none;stroke:#6b7280;stroke-width:1.6}@keyframes dash{to{stroke-dashoffset:-24}}.badge{fill:#dc2626}.badge-t{font-size:13px;font-weight:800;fill:#fff;text-anchor:middle;dominant-baseline:central}.tl-t{font-size:11px;fill:#374151;text-anchor:middle}.legend{font-size:12px;fill:#374151}.ttlnum{font-size:18px;font-weight:800;fill:#9333ea}.foot{font-size:11px;fill:#6b7280}</style>
+<marker id="aReq" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#dc2626"/></marker>
+<marker id="aRes" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#2563eb"/></marker>
+<marker id="aInt" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#374151"/></marker>
+<marker id="aTtl" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#9333ea"/></marker>
+<marker id="aRej" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#ea580c"/></marker>
+<marker id="aSol" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#6b7280"/></marker>
+<filter id="shadow" x="-10%" y="-10%" width="120%" height="130%"><feDropShadow dx="0" dy="2" stdDeviation="3" flood-color="#000" flood-opacity="0.12"/></filter>
+<radialGradient id="pktReq"><stop offset="0" stop-color="#fff"/><stop offset=".45" stop-color="#ef4444"/><stop offset="1" stop-color="#ef4444" stop-opacity="0"/></radialGradient>
+<radialGradient id="pktRes"><stop offset="0" stop-color="#fff"/><stop offset=".45" stop-color="#3b82f6"/><stop offset="1" stop-color="#3b82f6" stop-opacity="0"/></radialGradient>
+<radialGradient id="pktTtl"><stop offset="0" stop-color="#fff"/><stop offset=".45" stop-color="#a855f7"/><stop offset="1" stop-color="#a855f7" stop-opacity="0"/></radialGradient>
+<radialGradient id="pktInt"><stop offset="0" stop-color="#fff"/><stop offset=".45" stop-color="#4b5563"/><stop offset="1" stop-color="#4b5563" stop-opacity="0"/></radialGradient>
+</defs>
+<rect class="bg" width="1200" height="860"/>
+<text x="40" y="58" class="title">How <tspan class="accent">preview-env-operator</tspan> works</text>
+<text x="40" y="86" class="subtitle">Every pull request gets a fenced, short-lived namespace that the operator builds, reports on and deletes when the TTL runs out.</text>
+<text x="1160" y="58" class="foot" text-anchor="end">github.com/Aleem8088/preview-env-operator</text>
+<rect x="30" y="106" width="470" height="194" rx="14" fill="#eef2ff" opacity=".55"/>
+<text x="46" y="126" class="zl" style="fill:#6366f1">GITHUB</text>
+<text x="484" y="126" class="zs" text-anchor="end">examples/github-actions</text>
+<rect x="580" y="106" width="595" height="504" rx="14" fill="#f0f9ff" opacity=".7"/>
+<text x="596" y="126" class="zl" style="fill:#0284c7">KUBERNETES CONTROL PLANE</text>
+<g><animate attributeName="opacity" dur="16s" repeatCount="indefinite" values="0.35;0.35;1;1;0.1;0.1;0.35" keyTimes="0;0.25;0.28;0.86;0.9;0.97;1"/>
+<rect x="30" y="322" width="470" height="310" rx="14" fill="#f0fdfa" stroke="#0d9488" stroke-width="1.6" stroke-dasharray="6 5"/>
+<text x="46" y="344" class="zl" style="fill:#0d9488">NAMESPACE preview-checkout-pr-42</text>
+<text x="484" y="344" class="zs" text-anchor="end">PSS restricted &#183; owned by the CR</text>
+</g>
+<g id="card-pr" filter="url(#shadow)">
+<rect class="card" x="50" y="142" width="180" height="120" rx="12" stroke="#6366f1"/>
+<rect x="50" y="142" width="180" height="30" rx="12" fill="#6366f1"/><rect x="50" y="158" width="180" height="14" fill="#6366f1"/>
+<text x="140" y="162" class="ct">Pull request #42</text>
+<g transform="translate(62,180)" fill="none" stroke="#6366f1" stroke-width="2"><circle cx="6" cy="5" r="4"/><circle cx="6" cy="31" r="4"/><circle cx="26" cy="11" r="4"/><path d="M6 9 V27 M26 15 C26 24 6 20 6 27"/></g>
+<text x="100" y="192" class="card-text">feature/faster-cart</text>
+<text x="100" y="209" class="card-text">sha 3f2c1e9</text>
+</g>
+<g id="card-actions" filter="url(#shadow)">
+<rect class="card" x="300" y="142" width="180" height="120" rx="12" stroke="#0284c7"/>
+<rect x="300" y="142" width="180" height="30" rx="12" fill="#0284c7"/><rect x="300" y="158" width="180" height="14" fill="#0284c7"/>
+<text x="390" y="162" class="ct">GitHub Actions</text>
+<g transform="translate(312,180)" fill="none" stroke="#0284c7" stroke-width="2"><rect x="1" y="1" width="32" height="32" rx="8"/><path d="M13 10 L24 17 L13 24 Z" fill="#0284c7"/></g>
+<text x="354" y="192" class="card-text">build, push image</text>
+<text x="354" y="209" class="card-text">apply, wait, comment</text>
+</g>
+<g id="card-api" filter="url(#shadow)">
+<rect class="card" x="600" y="142" width="240" height="150" rx="12" stroke="#0284c7"/>
+<rect x="600" y="142" width="240" height="30" rx="12" fill="#0284c7"/><rect x="600" y="158" width="240" height="14" fill="#0284c7"/>
+<text x="720" y="162" class="ct">kube-apiserver</text>
+<g transform="translate(614,180)" fill="none" stroke="#0284c7" stroke-width="2"><rect x="1" y="1" width="30" height="10" rx="2"/><rect x="1" y="15" width="30" height="10" rx="2"/><circle cx="7" cy="6" r="1.5" fill="#0284c7"/><circle cx="7" cy="20" r="1.5" fill="#0284c7"/></g>
+<text x="658" y="190" class="card-text">PreviewEnvironment CRD</text>
+<text x="658" y="207" class="card-text">cluster scoped</text>
+</g>
+<rect x="614" y="218" width="212" height="22" rx="6" fill="#fff7ed" stroke="#fdba74"/>
+<text x="720" y="233" class="chip" text-anchor="middle" style="fill:#ea580c">CEL: ttl &#8804; 168h &#183; image pinned</text>
+<text x="614" y="265" class="card-text">status.phase</text>
+<g opacity="1"><animate attributeName="opacity" dur="16s" repeatCount="indefinite" calcMode="discrete" values="1;0;1" keyTimes="0;0.3;0.89"/><rect x="690" y="250" width="120" height="22" rx="11" fill="#f3f4f6" stroke="#d1d5db"/><text x="750" y="265" class="chip" text-anchor="middle" style="fill:#6b7280">none yet</text></g>
+<g opacity="0"><animate attributeName="opacity" dur="16s" repeatCount="indefinite" calcMode="discrete" values="0;1;0" keyTimes="0;0.3;0.47"/><rect x="690" y="250" width="120" height="22" rx="11" fill="#fffbeb" stroke="#f59e0b"/><text x="750" y="265" class="chip" text-anchor="middle" style="fill:#b45309">Provisioning</text></g>
+<g opacity="0"><animate attributeName="opacity" dur="16s" repeatCount="indefinite" calcMode="discrete" values="0;1;0" keyTimes="0;0.47;0.78"/><rect x="690" y="250" width="120" height="22" rx="11" fill="#f0fdf4" stroke="#16a34a"/><text x="750" y="265" class="chip" text-anchor="middle" style="fill:#15803d">Ready</text></g>
+<g opacity="0"><animate attributeName="opacity" dur="16s" repeatCount="indefinite" calcMode="discrete" values="0;1;0" keyTimes="0;0.78;0.89"/><rect x="690" y="250" width="120" height="22" rx="11" fill="#faf5ff" stroke="#9333ea"/><text x="750" y="265" class="chip" text-anchor="middle" style="fill:#7e22ce">Terminating</text></g>
+<g id="card-rej" filter="url(#shadow)">
+<rect class="card" x="920" y="142" width="240" height="120" rx="12" stroke="#ea580c"/>
+<rect x="920" y="142" width="240" height="30" rx="12" fill="#ea580c"/><rect x="920" y="158" width="240" height="14" fill="#ea580c"/>
+<text x="1040" y="162" class="ct">Rejected at admission</text>
+<g transform="translate(934,182)" fill="none" stroke="#ea580c" stroke-width="2.2"><circle cx="15" cy="15" r="14"/><path d="M9 9 L21 21 M21 9 L9 21"/></g>
+<text x="978" y="188" class="card-text">ttl: 200h &#8594; max 168h</text>
+<text x="978" y="205" class="card-text">image: nginx:latest</text>
+<text x="978" y="222" class="card-text">kubectl apply fails</text>
+</g>
+<g id="card-ctrl" filter="url(#shadow)">
+<rect class="card" x="600" y="370" width="230" height="220" rx="12" stroke="#dc2626" stroke-width="3"/>
+<text x="715" y="400" text-anchor="middle" style="font-size:17px;font-weight:900;fill:#dc2626">preview-env-operator</text>
+<text x="715" y="418" class="card-text" text-anchor="middle">controller-runtime reconciler</text>
+<text x="636" y="446" class="card-text">add finalizer, check TTL</text>
+<circle cx="624" cy="442" r="3" fill="#dc2626"/>
+<text x="636" y="465" class="card-text">create ns, never adopt one</text>
+<circle cx="624" cy="461" r="3" fill="#dc2626"/>
+<text x="636" y="484" class="card-text">SSA guard rails, then app</text>
+<circle cx="624" cy="480" r="3" fill="#dc2626"/>
+<text x="636" y="503" class="card-text">rollout check, patch status</text>
+<circle cx="624" cy="499" r="3" fill="#dc2626"/>
+<g transform="translate(620,540)" fill="none" stroke="#374151" stroke-width="2"><circle cx="12" cy="12" r="6"/><path d="M12 1 V5 M12 19 V23 M1 12 H5 M19 12 H23 M4 4 L7 7 M17 17 L20 20 M20 4 L17 7 M7 17 L4 20"/></g>
+<text x="652" y="557" class="card-text">2 replicas &#183; leader election</text>
+</g>
+<g id="card-ttl" filter="url(#shadow)">
+<rect class="card" x="920" y="370" width="240" height="220" rx="12" stroke="#9333ea"/>
+<rect x="920" y="370" width="240" height="30" rx="12" fill="#9333ea"/><rect x="920" y="386" width="240" height="14" fill="#9333ea"/>
+<text x="1040" y="390" class="ct">TTL timer</text>
+</g>
+<circle cx="982" cy="466" r="38" fill="none" stroke="#ede9fe" stroke-width="9"/>
+<circle cx="982" cy="466" r="38" fill="none" stroke="#9333ea" stroke-width="9" stroke-linecap="round" stroke-dasharray="238.8" stroke-dashoffset="0" transform="rotate(-90 982 466)"><animate attributeName="stroke-dashoffset" dur="16s" repeatCount="indefinite" values="0;0;238.8;238.8;0" keyTimes="0;0.17;0.74;0.96;1"/></circle>
+<text x="982" y="472" class="ttlnum" text-anchor="middle" opacity="1">72h<animate attributeName="opacity" dur="16s" repeatCount="indefinite" calcMode="discrete" values="1;0;1" keyTimes="0;0.3125;0.96"/></text>
+<text x="982" y="472" class="ttlnum" text-anchor="middle" opacity="0">54h<animate attributeName="opacity" dur="16s" repeatCount="indefinite" calcMode="discrete" values="0;1;0" keyTimes="0;0.3125;0.455"/></text>
+<text x="982" y="472" class="ttlnum" text-anchor="middle" opacity="0">36h<animate attributeName="opacity" dur="16s" repeatCount="indefinite" calcMode="discrete" values="0;1;0" keyTimes="0;0.455;0.5975"/></text>
+<text x="982" y="472" class="ttlnum" text-anchor="middle" opacity="0">18h<animate attributeName="opacity" dur="16s" repeatCount="indefinite" calcMode="discrete" values="0;1;0" keyTimes="0;0.5975;0.74"/></text>
+<text x="982" y="472" class="ttlnum" text-anchor="middle" opacity="0">0s<animate attributeName="opacity" dur="16s" repeatCount="indefinite" calcMode="discrete" values="0;1;0" keyTimes="0;0.74;0.96"/></text>
+<text x="982" y="524" class="zs" text-anchor="middle">time left</text>
+<text x="1034" y="448" class="card-text">RequeueAfter =</text>
+<text x="1034" y="465" class="card-text">expiresAt &#8722; now</text>
+<text x="1034" y="482" class="card-text">ttl 72h (1m..168h)</text>
+<text x="1034" y="506" class="card-text">no polling</text>
+<g opacity="0"><animate attributeName="opacity" dur="16s" repeatCount="indefinite" calcMode="discrete" values="0;1;0" keyTimes="0;0.8;0.97"/><rect x="944" y="552" width="192" height="22" rx="11" fill="#faf5ff" stroke="#9333ea"/><text x="1040" y="567" class="chip" text-anchor="middle" style="fill:#7e22ce">event: Expired, delete CR</text></g>
+<g><animate attributeName="opacity" dur="16s" repeatCount="indefinite" values="0.3;0.3;1;1;0.1;0.1;0.3" keyTimes="0;0.3;0.33;0.86;0.9;0.97;1"/>
+<g id="card-quota" filter="url(#shadow)">
+<rect class="card" x="46" y="364" width="130" height="96" rx="12" stroke="#0d9488"/>
+<rect x="46" y="364" width="130" height="28" rx="12" fill="#0d9488"/><rect x="46" y="378" width="130" height="14" fill="#0d9488"/>
+<text x="111" y="383" class="ct" style="font-size:13px">ResourceQuota</text>
+<g transform="translate(56,406)" fill="none" stroke="#0d9488" stroke-width="2"><rect x="0" y="16" width="6" height="10"/><rect x="10" y="9" width="6" height="17"/><rect x="20" y="2" width="6" height="24"/><path d="M-2 0 H28" stroke-dasharray="3 2"/></g>
+<text x="90" y="418" class="card-text">+ LimitRange</text>
+<text x="90" y="435" class="card-text">per-tier caps</text>
+</g>
+<g id="card-netpol" filter="url(#shadow)">
+<rect class="card" x="200" y="364" width="130" height="96" rx="12" stroke="#0d9488"/>
+<rect x="200" y="364" width="130" height="28" rx="12" fill="#0d9488"/><rect x="200" y="378" width="130" height="14" fill="#0d9488"/>
+<text x="265" y="383" class="ct" style="font-size:13px">NetworkPolicy</text>
+<g transform="translate(210,406)" fill="none" stroke="#0d9488" stroke-width="2"><path d="M13 0 L26 5 V14 C26 22 19 27 13 29 C7 27 0 22 0 14 V5 Z"/><path d="M8 14 L12 18 L19 10"/></g>
+<text x="244" y="418" class="card-text">default-deny</text>
+<text x="244" y="435" class="card-text">+ dns, ingress</text>
+</g>
+<g id="card-rb" filter="url(#shadow)">
+<rect class="card" x="354" y="364" width="130" height="96" rx="12" stroke="#0d9488"/>
+<rect x="354" y="364" width="130" height="28" rx="12" fill="#0d9488"/><rect x="354" y="378" width="130" height="14" fill="#0d9488"/>
+<text x="419" y="383" class="ct" style="font-size:13px">RoleBinding</text>
+<g transform="translate(364,406)" fill="none" stroke="#0d9488" stroke-width="2"><circle cx="9" cy="7" r="6"/><path d="M0 28 C0 17 18 17 18 28"/><circle cx="23" cy="18" r="3"/><path d="M23 21 V29 M23 25 H27"/></g>
+<text x="398" y="418" class="card-text">team group</text>
+<text x="398" y="435" class="card-text">this ns only</text>
+</g>
+</g>
+<text x="46" y="477" class="zs">guard rails first ...</text>
+<text x="484" y="477" class="zs" text-anchor="end">... workload last</text>
+<g><animate attributeName="opacity" dur="16s" repeatCount="indefinite" values="0.3;0.3;1;1;0.1;0.1;0.3" keyTimes="0;0.38;0.41;0.86;0.9;0.97;1"/>
+<g id="card-ing" filter="url(#shadow)">
+<rect class="card" x="46" y="482" width="130" height="96" rx="12" stroke="#16a34a"/>
+<rect x="46" y="482" width="130" height="28" rx="12" fill="#16a34a"/><rect x="46" y="496" width="130" height="14" fill="#16a34a"/>
+<text x="111" y="501" class="ct" style="font-size:13px">Ingress</text>
+<g transform="translate(56,524)" fill="none" stroke="#16a34a" stroke-width="2"><circle cx="13" cy="13" r="12"/><ellipse cx="13" cy="13" rx="5" ry="12"/><path d="M1 13 H25"/></g>
+<text x="90" y="536" class="card-text">host per PR</text>
+<text x="90" y="553" class="card-text">TLS optional</text>
+</g>
+<g id="card-svc" filter="url(#shadow)">
+<rect class="card" x="200" y="482" width="130" height="96" rx="12" stroke="#16a34a"/>
+<rect x="200" y="482" width="130" height="28" rx="12" fill="#16a34a"/><rect x="200" y="496" width="130" height="14" fill="#16a34a"/>
+<text x="265" y="501" class="ct" style="font-size:13px">Service</text>
+<g transform="translate(210,524)" fill="none" stroke="#16a34a" stroke-width="2"><circle cx="4" cy="13" r="4"/><circle cx="22" cy="4" r="4"/><circle cx="22" cy="22" r="4"/><path d="M8 12 L18 6 M8 14 L18 20"/></g>
+<text x="244" y="536" class="card-text">ClusterIP :80</text>
+<text x="244" y="553" class="card-text">no NodePort</text>
+</g>
+<g id="card-dep" filter="url(#shadow)">
+<rect class="card" x="354" y="482" width="130" height="96" rx="12" stroke="#16a34a"/>
+<rect x="354" y="482" width="130" height="28" rx="12" fill="#16a34a"/><rect x="354" y="496" width="130" height="14" fill="#16a34a"/>
+<text x="419" y="501" class="ct" style="font-size:13px">Deployment</text>
+<g transform="translate(364,524)" fill="none" stroke="#16a34a" stroke-width="2"><path d="M13 1 L25 7 V20 L13 26 L1 20 V7 Z"/><path d="M1 7 L13 13 L25 7 M13 13 V26"/></g>
+<text x="398" y="536" class="card-text">PR image</text>
+<text x="398" y="553" class="card-text">non-root</text>
+</g>
+</g>
+<path class="solid" d="M178 544 H197" marker-end="url(#aSol)"/>
+<path class="solid" d="M332 544 H351" marker-end="url(#aSol)"/>
+<g opacity="0"><animate attributeName="opacity" dur="16s" repeatCount="indefinite" values="0;0;1;1;0;0" keyTimes="0;0.47;0.49;0.86;0.9;1"/><rect x="46" y="588" width="300" height="24" rx="12" fill="#ecfdf5" stroke="#16a34a"/><text x="196" y="604" class="mono" text-anchor="middle">http://checkout-pr-42.preview.localtest.me</text></g>
+<path id="p1" class="req" d="M230 180 H298" marker-end="url(#aReq)"/>
+<path id="p2" class="req" d="M480 180 H598" marker-end="url(#aReq)"/>
+<path id="p3" class="int" d="M690 292 V368" marker-end="url(#aInt)"/>
+<path id="p4" class="req" d="M600 416 H486" marker-end="url(#aReq)"/>
+<path id="p5" class="req" d="M600 528 H486" marker-end="url(#aReq)"/>
+<path id="p6" class="res" d="M770 370 V294" marker-end="url(#aRes)"/>
+<path id="p7" class="res" d="M600 240 H482" marker-end="url(#aRes)"/>
+<path id="p8" class="res" d="M300 240 H232" marker-end="url(#aRes)"/>
+<path id="p9" class="ttl" d="M920 480 H832" marker-end="url(#aTtl)"/>
+<path id="p10" class="ttl" d="M660 590 C 660 622, 580 620, 502 620" marker-end="url(#aTtl)"/>
+<path id="prej" class="rej" d="M840 202 H918" marker-end="url(#aRej)"/>
+<text x="879" y="192" class="lbl" text-anchor="middle" style="fill:#ea580c">invalid</text>
+<g><circle cx="265" cy="180" r="13" class="badge"/><text x="265" y="180" class="badge-t">1</text>
+<text x="265" y="161" class="lbl" text-anchor="middle">Push</text>
+</g>
+<g><circle cx="540" cy="180" r="13" class="badge"/><text x="540" y="180" class="badge-t">2</text>
+<text x="540" y="161" class="lbl" text-anchor="middle">Apply CR</text>
+</g>
+<g><circle cx="690" cy="331" r="13" class="badge"/><text x="690" y="331" class="badge-t">3</text>
+<text x="670" y="335" class="lbl" text-anchor="end">Watch</text>
+</g>
+<g><circle cx="543" cy="416" r="13" class="badge"/><text x="543" y="416" class="badge-t">4</text>
+<text x="543" y="397" class="lbl" text-anchor="middle">Fence ns</text>
+</g>
+<g><circle cx="543" cy="528" r="13" class="badge"/><text x="543" y="528" class="badge-t">5</text>
+<text x="543" y="509" class="lbl" text-anchor="middle">Deploy</text>
+</g>
+<g><circle cx="770" cy="331" r="13" class="badge"/><text x="770" y="331" class="badge-t">6</text>
+<text x="790" y="335" class="lbl" text-anchor="start">Ready + URL</text>
+</g>
+<g><circle cx="540" cy="240" r="13" class="badge"/><text x="540" y="240" class="badge-t">7</text>
+<text x="540" y="280" class="lbl" text-anchor="middle">Wait Ready</text>
+</g>
+<g><circle cx="265" cy="240" r="13" class="badge"/><text x="265" y="240" class="badge-t">8</text>
+<text x="265" y="280" class="lbl" text-anchor="middle">Comment URL</text>
+</g>
+<g><circle cx="876" cy="480" r="13" class="badge"/><text x="876" y="480" class="badge-t">9</text>
+<text x="876" y="461" class="lbl" text-anchor="middle">TTL fires</text>
+</g>
+<g><circle cx="590" cy="619" r="13" class="badge"/><text x="590" y="619" class="badge-t">10</text>
+<text x="590" y="652" class="lbl" text-anchor="middle">Clean up</text>
+</g>
+<rect x="297" y="139" width="186" height="126" rx="14" fill="none" stroke="#0284c7" stroke-width="3.5" opacity="0"><animate attributeName="opacity" dur="16s" repeatCount="indefinite" values="0;0;0.95;0;0" keyTimes="0;0.07;0.095;0.15;1"/></rect>
+<rect x="597" y="139" width="246" height="156" rx="14" fill="none" stroke="#0284c7" stroke-width="3.5" opacity="0"><animate attributeName="opacity" dur="16s" repeatCount="indefinite" values="0;0;0.95;0;0" keyTimes="0;0.15;0.175;0.23;1"/></rect>
+<rect x="597" y="367" width="236" height="226" rx="14" fill="none" stroke="#dc2626" stroke-width="3.5" opacity="0"><animate attributeName="opacity" dur="16s" repeatCount="indefinite" values="0;0;0.95;0;0" keyTimes="0;0.22;0.245;0.3;1"/></rect>
+<rect x="37" y="355" width="456" height="114" rx="16" fill="none" stroke="#0d9488" stroke-width="3.5" opacity="0"><animate attributeName="opacity" dur="16s" repeatCount="indefinite" values="0;0;0.95;0;0" keyTimes="0;0.3;0.325;0.38;1"/></rect>
+<rect x="37" y="473" width="456" height="114" rx="16" fill="none" stroke="#16a34a" stroke-width="3.5" opacity="0"><animate attributeName="opacity" dur="16s" repeatCount="indefinite" values="0;0;0.95;0;0" keyTimes="0;0.38;0.405;0.46;1"/></rect>
+<rect x="597" y="139" width="246" height="156" rx="14" fill="none" stroke="#2563eb" stroke-width="3.5" opacity="0"><animate attributeName="opacity" dur="16s" repeatCount="indefinite" values="0;0;0.95;0;0" keyTimes="0;0.46;0.485;0.54;1"/></rect>
+<rect x="297" y="139" width="186" height="126" rx="14" fill="none" stroke="#2563eb" stroke-width="3.5" opacity="0"><animate attributeName="opacity" dur="16s" repeatCount="indefinite" values="0;0;0.95;0;0" keyTimes="0;0.54;0.565;0.62;1"/></rect>
+<rect x="47" y="139" width="186" height="126" rx="14" fill="none" stroke="#2563eb" stroke-width="3.5" opacity="0"><animate attributeName="opacity" dur="16s" repeatCount="indefinite" values="0;0;0.95;0;0" keyTimes="0;0.62;0.645;0.7;1"/></rect>
+<rect x="597" y="367" width="236" height="226" rx="14" fill="none" stroke="#9333ea" stroke-width="3.5" opacity="0"><animate attributeName="opacity" dur="16s" repeatCount="indefinite" values="0;0;0.95;0;0" keyTimes="0;0.79;0.815;0.87;1"/></rect>
+<rect x="27" y="319" width="476" height="316" rx="16" fill="none" stroke="#9333ea" stroke-width="3.5" opacity="0"><animate attributeName="opacity" dur="16s" repeatCount="indefinite" values="0;0;0.95;0;0" keyTimes="0;0.87;0.895;0.95;1"/></rect>
+<circle r="9" fill="url(#pktReq)" opacity="0"><animateMotion dur="16s" repeatCount="indefinite" calcMode="linear" keyPoints="0;0;1;1" keyTimes="0;0.02;0.09;1"><mpath href="#p1"/></animateMotion><animate attributeName="opacity" dur="16s" repeatCount="indefinite" calcMode="discrete" values="0;1;0" keyTimes="0;0.02;0.09"/></circle>
+<circle r="9" fill="url(#pktReq)" opacity="0"><animateMotion dur="16s" repeatCount="indefinite" calcMode="linear" keyPoints="0;0;1;1" keyTimes="0;0.1;0.17;1"><mpath href="#p2"/></animateMotion><animate attributeName="opacity" dur="16s" repeatCount="indefinite" calcMode="discrete" values="0;1;0" keyTimes="0;0.1;0.17"/></circle>
+<circle r="8" fill="url(#pktInt)" opacity="0"><animateMotion dur="16s" repeatCount="indefinite" calcMode="linear" keyPoints="0;0;1;1" keyTimes="0;0.18;0.24;1"><mpath href="#p3"/></animateMotion><animate attributeName="opacity" dur="16s" repeatCount="indefinite" calcMode="discrete" values="0;1;0" keyTimes="0;0.18;0.24"/></circle>
+<circle r="9" fill="url(#pktReq)" opacity="0"><animateMotion dur="16s" repeatCount="indefinite" calcMode="linear" keyPoints="0;0;1;1" keyTimes="0;0.25;0.32;1"><mpath href="#p4"/></animateMotion><animate attributeName="opacity" dur="16s" repeatCount="indefinite" calcMode="discrete" values="0;1;0" keyTimes="0;0.25;0.32"/></circle>
+<circle r="9" fill="url(#pktReq)" opacity="0"><animateMotion dur="16s" repeatCount="indefinite" calcMode="linear" keyPoints="0;0;1;1" keyTimes="0;0.33;0.4;1"><mpath href="#p5"/></animateMotion><animate attributeName="opacity" dur="16s" repeatCount="indefinite" calcMode="discrete" values="0;1;0" keyTimes="0;0.33;0.4"/></circle>
+<circle r="9" fill="url(#pktRes)" opacity="0"><animateMotion dur="16s" repeatCount="indefinite" calcMode="linear" keyPoints="0;0;1;1" keyTimes="0;0.41;0.48;1"><mpath href="#p6"/></animateMotion><animate attributeName="opacity" dur="16s" repeatCount="indefinite" calcMode="discrete" values="0;1;0" keyTimes="0;0.41;0.48"/></circle>
+<circle r="9" fill="url(#pktRes)" opacity="0"><animateMotion dur="16s" repeatCount="indefinite" calcMode="linear" keyPoints="0;0;1;1" keyTimes="0;0.49;0.56;1"><mpath href="#p7"/></animateMotion><animate attributeName="opacity" dur="16s" repeatCount="indefinite" calcMode="discrete" values="0;1;0" keyTimes="0;0.49;0.56"/></circle>
+<circle r="9" fill="url(#pktRes)" opacity="0"><animateMotion dur="16s" repeatCount="indefinite" calcMode="linear" keyPoints="0;0;1;1" keyTimes="0;0.57;0.64;1"><mpath href="#p8"/></animateMotion><animate attributeName="opacity" dur="16s" repeatCount="indefinite" calcMode="discrete" values="0;1;0" keyTimes="0;0.57;0.64"/></circle>
+<circle r="9" fill="url(#pktTtl)" opacity="0"><animateMotion dur="16s" repeatCount="indefinite" calcMode="linear" keyPoints="0;0;1;1" keyTimes="0;0.74;0.81;1"><mpath href="#p9"/></animateMotion><animate attributeName="opacity" dur="16s" repeatCount="indefinite" calcMode="discrete" values="0;1;0" keyTimes="0;0.74;0.81"/></circle>
+<circle r="9" fill="url(#pktTtl)" opacity="0"><animateMotion dur="16s" repeatCount="indefinite" calcMode="linear" keyPoints="0;0;1;1" keyTimes="0;0.82;0.89;1"><mpath href="#p10"/></animateMotion><animate attributeName="opacity" dur="16s" repeatCount="indefinite" calcMode="discrete" values="0;1;0" keyTimes="0;0.82;0.89"/></circle>
+<g transform="translate(60,724)">
+<text x="0" y="-22" style="font-size:13px;font-weight:700;fill:#111827">End to end</text>
+<line x1="20" y1="12" x2="1060" y2="12" stroke="#e5e7eb" stroke-width="6" stroke-linecap="round"/>
+<line x1="20" y1="12" x2="20" y2="12" stroke="#dc2626" stroke-width="6" stroke-linecap="round"><animate attributeName="x2" dur="16s" repeatCount="indefinite" values="20;20;135.6;251.1;366.7;482.2;597.8;713.3;828.9;944.4;1060.0;1060.0;20" keyTimes="0;0.02;0.1;0.18;0.25;0.33;0.41;0.49;0.57;0.74;0.82;0.97;1"/></line>
+<circle cx="20.0" cy="12" r="19" fill="none" stroke="#dc2626" stroke-width="3" opacity="0"><animate attributeName="opacity" dur="16s" repeatCount="indefinite" calcMode="discrete" values="0;0.45;0" keyTimes="0;0.02;0.09"/></circle>
+<circle cx="20.0" cy="12" r="13" class="badge"/><text x="20.0" y="12" class="badge-t">1</text>
+<text x="20.0" y="46" class="tl-t">Push</text>
+<circle cx="135.6" cy="12" r="19" fill="none" stroke="#dc2626" stroke-width="3" opacity="0"><animate attributeName="opacity" dur="16s" repeatCount="indefinite" calcMode="discrete" values="0;0.45;0" keyTimes="0;0.1;0.17"/></circle>
+<circle cx="135.6" cy="12" r="13" class="badge"/><text x="135.6" y="12" class="badge-t">2</text>
+<text x="135.6" y="46" class="tl-t">Apply CR</text>
+<circle cx="251.1" cy="12" r="19" fill="none" stroke="#dc2626" stroke-width="3" opacity="0"><animate attributeName="opacity" dur="16s" repeatCount="indefinite" calcMode="discrete" values="0;0.45;0" keyTimes="0;0.18;0.24"/></circle>
+<circle cx="251.1" cy="12" r="13" class="badge"/><text x="251.1" y="12" class="badge-t">3</text>
+<text x="251.1" y="46" class="tl-t">Watch</text>
+<circle cx="366.7" cy="12" r="19" fill="none" stroke="#dc2626" stroke-width="3" opacity="0"><animate attributeName="opacity" dur="16s" repeatCount="indefinite" calcMode="discrete" values="0;0.45;0" keyTimes="0;0.25;0.32"/></circle>
+<circle cx="366.7" cy="12" r="13" class="badge"/><text x="366.7" y="12" class="badge-t">4</text>
+<text x="366.7" y="46" class="tl-t">Fence ns</text>
+<circle cx="482.2" cy="12" r="19" fill="none" stroke="#dc2626" stroke-width="3" opacity="0"><animate attributeName="opacity" dur="16s" repeatCount="indefinite" calcMode="discrete" values="0;0.45;0" keyTimes="0;0.33;0.4"/></circle>
+<circle cx="482.2" cy="12" r="13" class="badge"/><text x="482.2" y="12" class="badge-t">5</text>
+<text x="482.2" y="46" class="tl-t">Deploy</text>
+<circle cx="597.8" cy="12" r="19" fill="none" stroke="#dc2626" stroke-width="3" opacity="0"><animate attributeName="opacity" dur="16s" repeatCount="indefinite" calcMode="discrete" values="0;0.45;0" keyTimes="0;0.41;0.48"/></circle>
+<circle cx="597.8" cy="12" r="13" class="badge"/><text x="597.8" y="12" class="badge-t">6</text>
+<text x="597.8" y="46" class="tl-t">Ready + URL</text>
+<circle cx="713.3" cy="12" r="19" fill="none" stroke="#dc2626" stroke-width="3" opacity="0"><animate attributeName="opacity" dur="16s" repeatCount="indefinite" calcMode="discrete" values="0;0.45;0" keyTimes="0;0.49;0.56"/></circle>
+<circle cx="713.3" cy="12" r="13" class="badge"/><text x="713.3" y="12" class="badge-t">7</text>
+<text x="713.3" y="46" class="tl-t">Wait Ready</text>
+<circle cx="828.9" cy="12" r="19" fill="none" stroke="#dc2626" stroke-width="3" opacity="0"><animate attributeName="opacity" dur="16s" repeatCount="indefinite" calcMode="discrete" values="0;0.45;0" keyTimes="0;0.57;0.64"/></circle>
+<circle cx="828.9" cy="12" r="13" class="badge"/><text x="828.9" y="12" class="badge-t">8</text>
+<text x="828.9" y="46" class="tl-t">Comment URL</text>
+<circle cx="944.4" cy="12" r="19" fill="none" stroke="#dc2626" stroke-width="3" opacity="0"><animate attributeName="opacity" dur="16s" repeatCount="indefinite" calcMode="discrete" values="0;0.45;0" keyTimes="0;0.74;0.81"/></circle>
+<circle cx="944.4" cy="12" r="13" class="badge"/><text x="944.4" y="12" class="badge-t">9</text>
+<text x="944.4" y="46" class="tl-t">TTL fires</text>
+<circle cx="1060.0" cy="12" r="19" fill="none" stroke="#dc2626" stroke-width="3" opacity="0"><animate attributeName="opacity" dur="16s" repeatCount="indefinite" calcMode="discrete" values="0;0.45;0" keyTimes="0;0.82;0.89"/></circle>
+<circle cx="1060.0" cy="12" r="13" class="badge"/><text x="1060.0" y="12" class="badge-t">10</text>
+<text x="1060.0" y="46" class="tl-t">Clean up</text>
+</g>
+<g transform="translate(60,806)">
+<rect x="-12" y="-18" width="1092" height="32" rx="8" fill="#f9fafb" stroke="#e5e7eb"/>
+<line x1="0" y1="0" x2="36" y2="0" class="req" marker-end="url(#aReq)"/><text x="46" y="4" class="legend">Apply (desired state)</text>
+<line x1="204" y1="0" x2="240" y2="0" class="res" marker-end="url(#aRes)"/><text x="250" y="4" class="legend">Status / reply</text>
+<line x1="365" y1="0" x2="401" y2="0" class="int" marker-end="url(#aInt)"/><text x="411" y="4" class="legend">Watch event</text>
+<line x1="508" y1="0" x2="544" y2="0" class="ttl" marker-end="url(#aTtl)"/><text x="554" y="4" class="legend">TTL expiry, teardown</text>
+<line x1="706" y1="0" x2="742" y2="0" class="rej" marker-end="url(#aRej)"/><text x="752" y="4" class="legend">Rejected by CEL</text>
+<circle cx="879" cy="0" r="7" fill="url(#pktReq)"/><text x="893" y="4" class="legend">Live packet</text>
+</g>
+<text x="1140" y="846" class="foot" text-anchor="end">Built from scratch with sample data (PR #42, team payments, 72h TTL)</text>
+</svg>
